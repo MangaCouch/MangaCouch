@@ -101,7 +101,13 @@ const SWIPE_DISTANCE = 50;
  * then); mouse and pen drags use pointer events.
  */
 export function usePageGestures(swipe: (direction: -1 | 1) => void) {
-  const gesture = useRef({ x: 0, y: 0, moved: false, multi: false });
+  const gesture = useRef({
+    x: 0,
+    y: 0,
+    moved: false,
+    multi: false,
+    active: false,
+  });
   const finger = useRef({ x: 0, y: 0, multi: false, active: false });
   const latest = useRef(swipe);
   latest.current = swipe;
@@ -121,12 +127,14 @@ export function usePageGestures(swipe: (direction: -1 | 1) => void) {
             y: event.clientY,
             moved: false,
             multi: false,
+            active: true,
           };
         else gesture.current = { ...gesture.current, moved: true, multi: true };
       },
       onPointerMove: (event: ReactPointerEvent) => {
         const state = gesture.current;
         if (
+          state.active &&
           event.isPrimary &&
           Math.hypot(event.clientX - state.x, event.clientY - state.y) > 8
         )
@@ -134,11 +142,13 @@ export function usePageGestures(swipe: (direction: -1 | 1) => void) {
       },
       onPointerUp: (event: ReactPointerEvent) => {
         const state = gesture.current;
-        if (!event.isPrimary || state.multi || event.pointerType === "touch")
-          return;
+        if (!state.active || !event.isPrimary) return;
+        state.active = false;
+        if (state.multi || event.pointerType === "touch") return;
         decide(event.clientX - state.x, event.clientY - state.y);
       },
       onPointerCancel: () => {
+        gesture.current.active = false;
         gesture.current.moved = true;
         gesture.current.multi = true;
       },

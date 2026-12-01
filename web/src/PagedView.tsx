@@ -214,7 +214,9 @@ export function PagedView({
     shown.current = { stage, images };
     setFrame(shown.current);
   };
-  const showPreview = !ready && (uncached || scrubbing);
+  // Once a thumbnail has covered the previous frame, keep it up until the full
+  // page is decoded so releasing the scrubber never flashes back to the old page.
+  const showPreview = !ready && (uncached || scrubbing || covered);
   const waiting = !ready && uncached && !scrubbing && !covered;
   useEffect(() => {
     callbacks.current.report({
@@ -277,7 +279,7 @@ export function PagedView({
       >
         {frame && (
           <div
-            key={frame.stage}
+            key={`frame:${frame.stage}`}
             className={`page-spread spread-ready retained-frame ${direction === "rtl" ? "rtl" : ""}`}
           >
             {frame.images.map((image) => (
@@ -297,7 +299,7 @@ export function PagedView({
         )}
         {showPreview && (
           <div
-            key={layer}
+            key={`preview:${layer}`}
             className={`page-spread reader-preview ${direction === "rtl" ? "rtl" : ""} ${covered ? "covered" : ""}`}
             aria-hidden="true"
           >

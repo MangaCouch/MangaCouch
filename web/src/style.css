@@ -2016,6 +2016,119 @@ a.pill:hover {
   gap: var(--space-md);
   font-size: var(--text-caption);
 }
+.reader-end {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: max(84px, calc(env(safe-area-inset-top) + 72px))
+    max(var(--space-lg), env(safe-area-inset-right))
+    max(116px, calc(env(safe-area-inset-bottom) + 108px))
+    max(var(--space-lg), env(safe-area-inset-left));
+}
+.reader-end-card {
+  --on-surface: var(--on-reader);
+  --on-surface-muted: color-mix(in srgb, var(--on-reader) 74%, transparent);
+  --surface-control: var(--reader-control-surface);
+  --surface-hover: var(--reader-control-outline);
+  --outline-control: var(--reader-control-outline);
+  --focus-ring: var(--on-reader);
+  --rating-track: var(--reader-control-outline);
+  --rating-selected: var(--reader-progress-current);
+  position: relative;
+  z-index: var(--layer-reader-tools);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-md);
+  width: min(440px, 100%);
+  margin: auto;
+  padding: var(--space-panel-roomy) var(--space-section);
+  border-radius: var(--radius-panel);
+  color: var(--on-reader);
+  background: var(--reader-toolbar);
+  box-shadow: var(--shadow-reader-toolbar);
+  text-align: center;
+  animation: panel-enter var(--motion-content) var(--ease-enter);
+}
+.reader-end-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--reader-progress-buffered);
+  font-size: var(--text-label);
+  font-weight: var(--weight-emphasis);
+}
+.reader-end-title {
+  font-size: var(--text-section);
+  line-height: var(--leading-title);
+  overflow-wrap: anywhere;
+}
+.reader-end-meta {
+  color: var(--on-surface-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-body);
+}
+.reader-end-rating {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  padding: var(--space-sm) 0;
+}
+.reader-end-rating .rating {
+  justify-content: center;
+  gap: var(--space-sm) var(--space-md);
+  margin: 0;
+}
+.reader-end-rating .rating > span:first-child {
+  flex-basis: 100%;
+  color: var(--on-surface-muted);
+  font-size: var(--text-label);
+}
+.reader-end-actions {
+  justify-content: center;
+  width: 100%;
+  margin-top: var(--space-xs);
+}
+.reader-end-card .primary {
+  color: var(--reader-canvas);
+  background: var(--reader-progress-buffered);
+  border-color: var(--reader-progress-buffered);
+}
+@media (hover: hover) {
+  .reader-end-card .primary:not(:disabled):hover {
+    background: var(--reader-progress-buffered);
+    filter: brightness(1.06);
+  }
+}
+.reader-end-back {
+  color: var(--on-surface-muted);
+  font-size: var(--text-caption);
+}
+.reader-end-prompt {
+  position: fixed;
+  left: 50%;
+  bottom: max(106px, calc(env(safe-area-inset-bottom) + 98px));
+  z-index: var(--layer-reader-warning);
+  padding: var(--space-sm) var(--space-lg);
+  border-radius: var(--radius-reader-frame);
+  color: var(--on-reader);
+  background: var(--reader-toolbar);
+  font-size: var(--text-label);
+  transform: translateX(-50%);
+  transition: bottom var(--motion-fast) var(--ease-standard);
+}
+.tools-hidden .reader-end-prompt {
+  bottom: max(20px, env(safe-area-inset-bottom));
+}
+@media (hover: hover) {
+  .reader-end-prompt:not(:disabled):hover {
+    background: var(--reader-toolbar);
+    filter: brightness(1.12);
+  }
+}
 @media (height <= 500px) and (orientation: landscape) {
   .reader-head {
     margin-top: max(5px, env(safe-area-inset-top));

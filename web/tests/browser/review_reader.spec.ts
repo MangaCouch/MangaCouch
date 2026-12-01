@@ -268,3 +268,86 @@ test("a book removed while reading explains the return to the library", async ({
     page.getByText("这本书已被移除。", { exact: true }),
   ).toBeVisible();
 });
+
+test("tapping the scrubber onto a preloaded page does not flash back to the previous page", async ({
+  page,
+}) => {
+  const id = await longBook(page);
+  await page.evaluate(() => {
+    localStorage.setItem("mangacouch:reading-mode", "single");
+    localStorage.setItem("mangacouch:direction", "ltr");
+  });
+  let holdTarget = false;
+  let releaseTarget!: () => void;
+  const targetGate = new Promise<void>((resolve) => {
+    releaseTarget = resolve;
+  });
+  await page.route(`**/api/books/${id}/pages/10?*`, async (route) => {
+    if (holdTarget) await targetGate;
+    await route.continue();
+  });
+  await page.goto(`/#read/${id}`);
+  await expect(
+    page.locator(".frame-ready .retained-frame img"),
+  ).toHaveAttribute("alt", "第 1 页");
+  // Wait for warm-up to download page 10 into the browser HTTP cache (outside the 5-page memory window).
+  await page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/books/${id}/pages/10`) && response.ok(),
+  );
+  holdTarget = true;
+  const slider = page.getByRole("slider", { name: "阅读位置" });
+  const box = await slider.boundingBox();
+  expect(box).not.toBeNull();
+  // Press down, jump to page 10 while pointer is still down so its thumbnail covers the frame, then release.
+  await slider.dispatchEvent("pointerdown", { isPrimary: true });
+  await slider.fill("10");
+  await expect(page.locator(".reader-preview.covered")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("pointerup")));
+  // While the HD page is still resolving, the thumbnail preview must stay covered instead of exposing page 1.
+  await page.waitForTimeout(100);
+  await expect(page.locator(".reader-preview.covered")).toBeVisible();
+  releaseTarget();
+  await expect(
+    page.locator(".frame-ready .retained-frame img"),
+  ).toHaveAttribute("alt", "第 11 页");
+  await expect(page.locator(".reader-preview")).toHaveCount(0);
+});
+
+test("advancing past the last page opens the rating page and saves the chosen rating", async ({
+  page,
+}) => {
+  const id = await longBook(page);
+  await page.evaluate(() => {
+    localStorage.setItem("mangacouch:reading-mode", "single");
+    localStorage.setItem("mangacouch:direction", "ltr");
+  });
+  await page.goto(`/#read/${id}/page/22`);
+  await expect(
+    page.locator(".frame-ready .retained-frame img"),
+  ).toHaveAttribute("alt", "第 22 页");
+  await page.keyboard.press("ArrowRight");
+  const end = page.getByRole("region", { name: "阅读结束" });
+  await expect(end).toBeVisible();
+  await expect(end).toContainText("已读完");
+  const rating = end.getByRole("slider", { name: "为这本书评分" });
+  await rating.fill("4.5");
+  await expect(end.locator(".rating-value")).toHaveText("4.5");
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/books/${id}`)).json()).personal
+          .rating,
+    )
+    .toBe(4.5);
+  await end.getByRole("button", { name: "返回最后一页", exact: true }).click();
+  await expect(end).toHaveCount(0);
+  await expect(
+    page.locator(".frame-ready .retained-frame img"),
+  ).toHaveAttribute("alt", "第 22 页");
+  await page.keyboard.press("ArrowRight");
+  await expect(end).toBeVisible();
+  await end.getByRole("button", { name: "返回详情", exact: true }).click();
+  await expect(page.locator(".book-intro")).toBeVisible();
+  await expect(page.locator(".intro-rating .rating-value")).toHaveText("4.5");
+});

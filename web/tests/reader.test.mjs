@@ -1403,3 +1403,136 @@ test("the final spread fills the progress bar and idle Space keeps tools visible
   assert.ok(x.view.container.querySelector(".reader.tools-visible"));
   assert.equal(attr(x.play(), "aria-pressed"), false);
 });
+
+test("tapping the scrubber onto a preloaded page keeps its thumbnail covered until HD decodes", async (t) => {
+  const x = await setup(t, { count: 10 });
+  await x.loaded(0);
+  // Let warm-up preload page 2 into memory (not yet decoded in PagedView).
+  for (let i = 0; i < 6; i++) await x.tick(50);
+  assert.equal(x.pages.has(2), true);
+  const range = one(x.view.container, { type: "range" });
+  const preview = () => x.view.container.querySelector(".reader-preview");
+  await act(async () => dispatch(range, "pointerDown"));
+  await act(async () => dispatch(range, "change", { target: { value: "2" } }));
+  const thumb = preview()?.querySelector("img");
+  assert.ok(thumb);
+  await act(async () => dispatch(thumb, "load"));
+  assert.ok(preview()?.className.includes("covered"));
+  // Lifting the finger ends scrubbing while HD page 2 is still decoding:
+  // the covered thumbnail must stay up instead of flashing back to page 1.
+  await act(async () => x.window.dispatchEvent(new Event("pointerup")));
+  assert.ok(preview()?.className.includes("covered"));
+  await x.loaded(2);
+  assert.equal(preview(), null);
+  assert.deepEqual(x.displayed(), ["Page 3"]);
+});
+
+test("advancing past the last page opens the rating page, saves ratings, and navigates back or again", async (t) => {
+  const moves = [];
+  const x = await setup(t, {
+    count: 3,
+    collection: {
+      name: "Series",
+      index: 0,
+      count: 2,
+      previous: false,
+      next: true,
+      busy: false,
+      error: "",
+      back: () => {},
+      move: (direction) => moves.push(direction),
+    },
+  });
+  await x.loaded(0);
+  await x.click(x.button("Next page"));
+  await x.loaded(1);
+  await x.click(x.button("Next page"));
+  await x.loaded(2);
+  assert.equal(x.writes.at(-1).completed, true);
+  // A held arrow key stops on the last page without overshooting into the end page.
+  await x.key("ArrowRight", true, 200);
+  assert.equal(x.view.container.querySelector(".reader-end"), null);
+  // A fresh press past the last page opens the end-of-book rating page.
+  await x.key("ArrowRight", false, 200);
+  assert.ok(x.view.container.querySelector(".reader-end"));
+  assert.equal(attr(x.button("Next page"), "disabled"), true);
+  assert.equal(attr(x.button("Previous page"), "disabled"), false);
+  // Clicking inside the rating card does not turn the page or hide tools.
+  const ratingInput = one(x.view.container, { "aria-label": "Rate this book" });
+  await act(async () => dispatch(ratingInput, "click", { clientX: 10 }));
+  assert.ok(x.view.container.querySelector(".reader-end"));
+  await act(async () =>
+    dispatch(ratingInput, "change", { target: { value: "4.5" } }),
+  );
+  assert.equal(x.writes.at(-1).rating, 4.5);
+  assert.equal(x.writes.at(-1).completed, true);
+  await x.click(x.button("Clear rating"));
+  assert.equal(x.writes.at(-1).rating, null);
+  // Collection end page offers Next book.
+  const endNext = all(
+    x.view.container.querySelector(".reader-end-actions"),
+    "button",
+  ).find((node) => node.textContent === "Next book");
+  await x.click(endNext);
+  assert.deepEqual(moves, [1]);
+  // Going back returns to the last page.
+  await x.key("ArrowLeft", false, 200);
+  assert.equal(x.view.container.querySelector(".reader-end"), null);
+  assert.equal(x.page(), 2);
+  // Entering via Next page button and choosing Read again jumps to page 1.
+  await x.click(x.button("Next page"));
+  assert.ok(x.view.container.querySelector(".reader-end"));
+  const readAgain = all(
+    x.view.container.querySelector(".reader-end-actions"),
+    "button",
+  ).find((node) => node.textContent === "Read again");
+  await x.click(readAgain);
+  assert.equal(x.view.container.querySelector(".reader-end"), null);
+  assert.equal(x.page(), 0);
+});
+
+test("RTL last page opens the rating page on ArrowLeft and returns on ArrowRight", async (t) => {
+  const x = await setup(t, { count: 2, direction: "rtl", resume: 1 });
+  await x.loaded(1);
+  await x.key("ArrowLeft", false, 200);
+  assert.ok(x.view.container.querySelector(".reader-end"));
+  await x.key("ArrowRight", false, 200);
+  assert.equal(x.view.container.querySelector(".reader-end"), null);
+  assert.equal(x.page(), 1);
+});
+
+test("scroll mode shows a rating prompt at the bottom that opens the end page", async (t) => {
+  const x = await setup(t, {
+    mode: "scroll",
+    count: 2,
+    sizes: [
+      [800, 1000],
+      [800, 1000],
+    ],
+  });
+  await x.loaded(0, 0.8);
+  await x.loaded(1, 0.8);
+  assert.equal(x.view.container.querySelector(".reader-end-prompt"), null);
+  const node = one(x.view.container, {
+    className: "page-canvas scroll-reader",
+  });
+  await act(async () => {
+    x.viewport.scrollTop = 1416;
+    dispatch(node, "scroll", { currentTarget: x.viewport });
+  });
+  const prompt = x.view.container.querySelector(".reader-end-prompt");
+  assert.ok(prompt);
+  await x.click(prompt);
+  assert.ok(x.view.container.querySelector(".reader-end"));
+  const ratingInput = one(x.view.container, { "aria-label": "Rate this book" });
+  await act(async () =>
+    dispatch(ratingInput, "change", { target: { value: "5" } }),
+  );
+  assert.equal(x.writes.at(-1).rating, 5);
+  const backButton = all(
+    x.view.container.querySelector(".reader-end"),
+    "button",
+  ).find((btn) => btn.textContent === "Back to last page");
+  await x.click(backButton);
+  assert.equal(x.view.container.querySelector(".reader-end"), null);
+});

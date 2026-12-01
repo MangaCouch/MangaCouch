@@ -7,6 +7,7 @@ import { ContextActions } from "./Controls";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  BookCheck,
   ChevronLeft,
   ChevronRight,
   Pause,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import { Modal } from "./Modal";
 import { Pill } from "./Pills";
+import { Rating } from "./Rating";
 import { useWarmPages } from "./preload";
 import {
   Autoplay,
@@ -127,6 +129,8 @@ export function Reader({
   const [flipping, setFlipping] = useState(false);
   // While the scrubber is dragged only thumbnails show; the page loads on release.
   const [scrubbing, setScrubbing] = useState(false);
+  // End-of-book rating page reached by advancing past the last page (or from scroll end).
+  const [ending, setEnding] = useState(false);
   const rapid = flipping || scrubbing;
   const turnTime = useRef(-Infinity);
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -174,10 +178,11 @@ export function Reader({
       : `${book.id}:${mode}:${displayed.join(",")}`;
   const activeStage = useRef(stage);
   activeStage.current = stage;
-  const current = view?.stage === stage ? view : null;
-  const ready = !!current?.ready;
-  const error = !!current?.failed;
-  const atEnd = mode === "scroll" ? !!current?.atEnd : next === undefined;
+  const current = !ending && view?.stage === stage ? view : null;
+  const ready = ending ? true : !!current?.ready;
+  const error = ending ? false : !!current?.failed;
+  const atEnd =
+    ending || (mode === "scroll" ? !!current?.atEnd : next === undefined);
   const advanceRef = useRef(() => {});
   advanceRef.current = () => {
     if (mode === "scroll") scroll.current?.advance();
@@ -188,17 +193,22 @@ export function Reader({
     [],
   );
   const visible = useReaderLifecycle(playback, queue);
-  const progress = useWarmPages(pages, count, page, visible && !rapid);
+  const progress = useWarmPages(
+    pages,
+    count,
+    page,
+    visible && !rapid && !ending,
+  );
   useLayoutEffect(() => {
     const controller = new AbortController();
     // The memory window follows the page at once, also while flipping rapidly.
     pages.focus(page);
     // Reserve the current page before the scroll window queues its neighbours. While
     // flipping rapidly only a page already downloaded loads (from the HTTP cache).
-    if (!rapid || (!scrubbing && pages.downloaded(page)))
+    if (!ending && (!rapid || (!scrubbing && pages.downloaded(page))))
       void pages.get(page, controller.signal).catch(() => {});
     return () => controller.abort();
-  }, [pages, page, rapid, scrubbing]);
+  }, [pages, page, rapid, scrubbing, ending]);
   const report = (value: ViewState) => {
     if (value.stage !== activeStage.current) return;
     setView(value);
@@ -248,10 +258,29 @@ export function Reader({
     playback.setSeconds(seconds);
   }, [playback, seconds]);
   const slowSave = useReadingProgress(queue, current, visible, status, last);
+  useEffect(() => {
+    if (!ending || !visible || queue.current().personal.completed) return;
+    queue.update(
+      (state) => ({ ...state, resume_page: last, completed: true }),
+      0,
+      true,
+    );
+  }, [ending, visible, queue, last]);
 
+  function openEnding() {
+    playback.pause();
+    setEnding(true);
+    setToolsVisible(true);
+  }
+  function exitEnding() {
+    playback.pause();
+    setEnding(false);
+    setTarget((old) => ({ page, serial: old.serial + 1 }));
+  }
   function move(destination: number | undefined) {
     playback.pause();
     if (destination === undefined) return;
+    setEnding(false);
     const now = performance.now();
     setFlipping(now - turnTime.current < RAPID_TURN_MS);
     turnTime.current = now;
@@ -267,9 +296,22 @@ export function Reader({
       if (playback.playing) setToolsVisible(false);
     }
   }
+  const canGoPrevious = ending || previous !== undefined;
+  const canGoNext = !ending;
+  const goPrevious = () => {
+    if (ending) exitEnding();
+    else move(previous);
+  };
+  const goNext = () => {
+    if (ending) return;
+    if (next !== undefined) move(next);
+    else openEnding();
+  };
   // The left and right sides of the screen; their meaning follows the reading direction.
-  const back = direction === "rtl" ? next : previous;
-  const forward = direction === "rtl" ? previous : next;
+  const canBack = direction === "rtl" ? canGoNext : canGoPrevious;
+  const canForward = direction === "rtl" ? canGoPrevious : canGoNext;
+  const stepBack = () => (direction === "rtl" ? goNext() : goPrevious());
+  const stepForward = () => (direction === "rtl" ? goPrevious() : goNext());
   const handleReaderKey = (key: ReaderKey, event: KeyboardEvent) => {
     if (key === "escape") {
       playback.pause();
@@ -284,9 +326,22 @@ export function Reader({
     if (key === "left" || key === "right") {
       event.preventDefault();
       if (event.repeat && performance.now() - turnTime.current < 90) return;
+      const advancing =
+        mode === "scroll"
+          ? key === "right"
+          : direction === "rtl"
+            ? key === "left"
+            : key === "right";
+      // Holding an arrow key stops on the last page; a fresh press opens the rating page.
+      if (event.repeat && !ending && advancing && next === undefined) return;
       // A vertical scroll has no reading direction: ← goes back and → forward.
-      if (mode === "scroll") move(key === "left" ? previous : next);
-      else move(key === "left" ? back : forward);
+      if (mode === "scroll") {
+        if (key === "left") goPrevious();
+        else goNext();
+      } else {
+        if (key === "left") stepBack();
+        else stepForward();
+      }
       return;
     }
     // Scroll mode leaves the remaining keys to the scrolling container.
@@ -295,7 +350,7 @@ export function Reader({
     // A page taller than the screen (fit to width, or zoomed in) scrolls first; the
     // page turns only from its bottom (or top) edge, and only on a fresh press, so a
     // held key stops at the edge instead of running on through the book.
-    if (key === "next" || key === "previous") {
+    if (!ending && (key === "next" || key === "previous")) {
       const canvas =
         stageNode.current?.querySelector<HTMLElement>(".page-canvas");
       const way = key === "next" ? 1 : -1;
@@ -304,10 +359,15 @@ export function Reader({
         return;
     }
     if (event.repeat && performance.now() - turnTime.current < 90) return;
-    if (key === "next") move(next);
-    else if (key === "previous") move(previous);
-    else if (key === "first") move(page === 0 ? undefined : 0);
-    else if (key === "last") move(displayed.includes(last) ? undefined : last);
+    if (key === "next") {
+      if (event.repeat && !ending && next === undefined) return;
+      goNext();
+    } else if (key === "previous") goPrevious();
+    else if (key === "first") move(ending || page !== 0 ? 0 : undefined);
+    else if (key === "last") {
+      if (ending) exitEnding();
+      else move(displayed.includes(last) ? undefined : last);
+    }
   };
   useReaderKeys(handleReaderKey);
   // A zoomed page pans with the finger; a swipe that starts at the page's edge
@@ -324,15 +384,20 @@ export function Reader({
     };
   };
   const gestures = usePageGestures((side) => {
-    if (mode === "scroll") return;
-    if (zoom > 1 && !(side < 0 ? edges.current.right : edges.current.left))
+    if (mode === "scroll" && !ending) return;
+    if (
+      !ending &&
+      zoom > 1 &&
+      !(side < 0 ? edges.current.right : edges.current.left)
+    )
       return;
-    move(side < 0 ? forward : back);
+    if (side < 0) stepForward();
+    else stepBack();
   });
   // Each paged turn (and a change of mode) starts at the fitted size again.
   useEffect(() => {
-    if (mode !== "scroll") setZoom(1);
-  }, [mode, stage]);
+    if (mode !== "scroll" || ending) setZoom(1);
+  }, [mode, stage, ending]);
   const hiddenTools = !toolsVisible
     ? { inert: true, "aria-hidden": true as const }
     : {};
@@ -342,13 +407,13 @@ export function Reader({
       actions={[
         {
           label: t("上一页", "Previous page"),
-          action: () => move(previous),
-          disabled: previous === undefined,
+          action: goPrevious,
+          disabled: !canGoPrevious,
         },
         {
           label: t("下一页", "Next page"),
-          action: () => move(next),
-          disabled: next === undefined,
+          action: goNext,
+          disabled: !canGoNext,
         },
         {
           label: t("阅读设置", "Reading settings"),
@@ -542,6 +607,8 @@ export function Reader({
           onTouchStartCapture={measureEdges}
           onPointerDownCapture={measureEdges}
           onClickCapture={(event) => {
+            if ((event.target as HTMLElement).closest(".reader-end-card"))
+              return;
             if (event.detail !== 0 && gestures.moved()) {
               event.preventDefault();
               event.stopPropagation();
@@ -550,9 +617,9 @@ export function Reader({
             if ((event.target as HTMLElement).closest("button")) return;
             const bounds = event.currentTarget.getBoundingClientRect();
             const position = (event.clientX - bounds.left) / bounds.width;
-            if (mode !== "scroll" && position < 0.4) move(back);
-            else if (mode !== "scroll" && position > 0.6) move(forward);
-            else setToolsVisible((value) => !value);
+            if (mode !== "scroll" && position < 0.4) stepBack();
+            else if (mode !== "scroll" && position > 0.6) stepForward();
+            else if (!ending) setToolsVisible((value) => !value);
           }}
         >
           {mode !== "scroll" && (
@@ -560,18 +627,103 @@ export function Reader({
               type="button"
               className="page-edge left"
               data-hint=""
-              disabled={back === undefined}
+              disabled={!canBack}
               aria-label={
                 direction === "ltr"
                   ? t("上一页", "Previous page")
                   : t("下一页", "Next page")
               }
-              onClick={() => move(back)}
+              onClick={stepBack}
             >
               <ChevronLeft />
             </button>
           )}
-          {mode === "scroll" ? (
+          {ending ? (
+            <div
+              className="reader-end"
+              role="region"
+              aria-label={t("阅读结束", "End of book")}
+            >
+              <div
+                className="reader-end-card glass"
+                onPointerDown={(event) => event.stopPropagation()}
+                onTouchStart={(event) => event.stopPropagation()}
+              >
+                <div className="reader-end-badge">
+                  <BookCheck size={28} aria-hidden="true" />
+                  <span>{t("已读完", "Finished")}</span>
+                </div>
+                <h2 className="reader-end-title">{title(book)}</h2>
+                <p className="reader-end-meta">
+                  {t(`共 ${count} 页`, `${count} pages`)}
+                  {book.metadata.source_rating && (
+                    <>
+                      {" · "}
+                      {t("来源评分", "Source rating")}{" "}
+                      {book.metadata.source_rating.average} ★
+                    </>
+                  )}
+                </p>
+                <div className="reader-end-rating">
+                  <Rating
+                    value={book.personal.rating}
+                    t={t}
+                    label={t("为这本书评分", "Rate this book")}
+                    change={(value) =>
+                      queue.update((state) => ({ ...state, rating: value }))
+                    }
+                  />
+                </div>
+                <div className="actions reader-end-actions">
+                  {collection?.next ? (
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={collection.busy || status === "error"}
+                      onClick={() => {
+                        playback.pause();
+                        collection.move(1);
+                      }}
+                    >
+                      {t("下一本", "Next book")}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => {
+                        playback.pause();
+                        exit();
+                      }}
+                    >
+                      {t("返回详情", "Back to details")}
+                    </button>
+                  )}
+                  {collection?.next && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playback.pause();
+                        exit();
+                      }}
+                    >
+                      {t("返回详情", "Back to details")}
+                    </button>
+                  )}
+                  <button type="button" onClick={() => move(0)}>
+                    {t("重新阅读", "Read again")}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="text-button reader-end-back"
+                  onClick={exitEnding}
+                >
+                  {t("返回最后一页", "Back to last page")}
+                </button>
+              </div>
+            </div>
+          ) : mode === "scroll" ? (
             <ScrollView
               key={stage}
               ref={scroll}
@@ -615,18 +767,28 @@ export function Reader({
               type="button"
               className="page-edge right"
               data-hint=""
-              disabled={forward === undefined}
+              disabled={!canForward}
               aria-label={
                 direction === "ltr"
                   ? t("下一页", "Next page")
                   : t("上一页", "Previous page")
               }
-              onClick={() => move(forward)}
+              onClick={stepForward}
             >
               <ChevronRight />
             </button>
           )}
         </section>
+        {mode === "scroll" && atEnd && ready && !ending && (
+          <button
+            type="button"
+            className="reader-end-prompt glass"
+            onClick={openEnding}
+          >
+            <BookCheck size={16} aria-hidden="true" />
+            <span>{t("已读完 · 评分", "Finished · Rate")}</span>
+          </button>
+        )}
         <ReaderScrubber
           hidden={settings}
           toolsVisible={toolsVisible}
