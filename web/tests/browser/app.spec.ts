@@ -18,7 +18,16 @@ test.beforeEach(async ({ page, context }) => {
     await page
       .getByLabel("书库口令", { exact: true })
       .fill("browser-fixture-only");
+    // Password verification took 4.7 s on a busy CI runner. Give login its own
+    // budget so it does not consume the library's 5 s rendering assertion.
+    const login = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/auth/login" &&
+        response.request().method() === "POST",
+      { timeout: 15000 },
+    );
     await page.getByRole("button", { name: "打开书库" }).click();
+    expect((await login).status()).toBe(200);
     await expect(page.locator(".book-card")).toHaveCount(24);
     sessionCookies = await context.cookies();
   }
